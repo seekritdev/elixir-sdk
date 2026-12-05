@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/mileszim/seekrit/compare/sdk-elixir-v0.5.0...sdk-elixir-v0.6.0) (2026-12-05)
+
+
+### Features
+
+* **clients:** resolve ML-KEM-1024 with existing workload credentials ([#710](https://github.com/mileszim/seekrit/issues/710)) ([9f677cb](https://github.com/mileszim/seekrit/commit/9f677cb2bb737c001150ef0192f1a3c98a9e21c5))
+
 ## [0.5.0](https://github.com/mileszim/seekrit/compare/sdk-elixir-v0.4.0...sdk-elixir-v0.5.0) (2026-11-12)
 
 
