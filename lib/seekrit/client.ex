@@ -180,7 +180,8 @@ defmodule Seekrit.Client do
   ## HTTP
 
   defp fetch(client) do
-    url = client.api_url <> "/v1/resolve" <> query_string(client.overrides)
+    url =
+      client.api_url <> "/v1/resolve" <> query_string(client.overrides, client.key.seed != nil)
 
     with :ok <- ensure_http_started() do
       request = {String.to_charlist(url), auth_headers(client.token)}
@@ -243,16 +244,10 @@ defmodule Seekrit.Client do
     ]
   end
 
-  defp query_string(overrides) when map_size(overrides) == 0, do: ""
-
-  defp query_string(overrides) do
-    query =
-      overrides
-      |> Enum.sort()
-      |> Enum.map(fn {group, env} -> {"with", "#{group}:#{env}"} end)
-      |> URI.encode_query()
-
-    "?" <> query
+  defp query_string(overrides, upgraded?) do
+    pairs = for {group, env} <- Enum.sort(overrides), do: {"with", "#{group}:#{env}"}
+    pairs = if upgraded?, do: [{"grants", "ml-kem-1024"} | pairs], else: pairs
+    if pairs == [], do: "", else: "?" <> URI.encode_query(pairs)
   end
 
   defp normalize_overrides(overrides) do

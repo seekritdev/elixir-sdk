@@ -57,6 +57,31 @@ defmodule Seekrit.ClientTest do
 
   defp client!(opts), do: Client.new!(Keyword.put_new(opts, :token, @vectors["token"]))
 
+  test "one SEEKRIT_TOKEN resolves mixed grants through the normal client", context do
+    mixed = Path.expand("../testdata/ml-kem-1024.json", __DIR__) |> File.read!() |> JSON.decode!()
+    previous = System.get_env("SEEKRIT_TOKEN")
+    System.put_env("SEEKRIT_TOKEN", mixed["token"])
+
+    on_exit(fn ->
+      if previous,
+        do: System.put_env("SEEKRIT_TOKEN", previous),
+        else: System.delete_env("SEEKRIT_TOKEN")
+    end)
+
+    client = Client.new!(api_url: context.api_url)
+    serve(context.listener, 200, JSON.encode!(@vectors["resolve"]))
+    assert {:ok, legacy} = Client.resolve(client)
+    assert legacy == @vectors["expectedManagedValues"]
+    assert_received {:request, _legacy_request}
+
+    serve(context.listener, 200, JSON.encode!(mixed["resolve"]))
+    assert {:ok, %{"RESULT" => "postgres://group/db|from-mlkem-branch"}} = Client.resolve(client)
+    assert_received {:request, request}
+    assert request =~ "grants=ml-kem-1024"
+    assert request =~ "authorization: Bearer #{@vectors["authToken"]}\r\n"
+    for part <- Enum.take(String.split(mixed["token"], "."), -2), do: refute(request =~ part)
+  end
+
   test "resolves, decrypts, and sends the token as a bearer credential", context do
     serve(context.listener, 200, JSON.encode!(@vectors["resolve"]))
     client = client!(api_url: context.api_url)

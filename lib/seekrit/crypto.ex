@@ -13,8 +13,8 @@ defmodule Seekrit.Crypto do
       wrapped DEK wd1.<ephemeral pub (raw SEC1)>.<hkdf salt>.<iv>.<ciphertext||tag>
       secret      sc1.<iv>.<ciphertext||tag>
 
-  Everything here is pure OTP: `:crypto` for ECDH/HMAC/AES-GCM and
-  `:public_key` for the PKCS#8 token key. No NIFs, no dependencies.
+  OTP handles P-256 grants and AES-GCM secret decryption. The bundled
+  ML-KEM reader opens upgraded environment grants.
   """
 
   alias Seekrit.{CryptoError, Interpolate}
@@ -28,9 +28,14 @@ defmodule Seekrit.Crypto do
   @auth_re ~r/\A(skt_[0-9A-Za-z]+_v2\.[A-Za-z0-9_-]{43})(?:\.[A-Za-z0-9_-]+)?\z/
   @token_re ~r/\A(skt_[0-9A-Za-z]+)_(?:v2\.[A-Za-z0-9_-]{43}\.)?([A-Za-z0-9_-]+)\z/
 
+  @upgraded_re ~r/\A(skt_[0-9A-Za-z]+)_v3\.([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]{85}[AQgw])\z/
+
   @doc "Extract the v2 wire credential without exposing the private key."
   def service_token_auth(token) do
-    case Regex.run(@auth_re, token) do
+    case Regex.run(@upgraded_re, token) || Regex.run(@auth_re, token) do
+      [_, id, auth, _, _] ->
+        {:ok, id <> "_v2." <> auth}
+
       [_, auth] ->
         {:ok, auth}
 
@@ -48,9 +53,9 @@ defmodule Seekrit.Crypto do
     Inspecting one prints only the token id — the private scalar must never
     reach a log line or a crash report.
     """
-    defstruct [:token_id, :private_key]
+    defstruct [:token_id, :private_key, :seed]
 
-    @type t :: %__MODULE__{token_id: String.t(), private_key: binary()}
+    @type t :: %__MODULE__{token_id: String.t(), private_key: binary(), seed: String.t() | nil}
 
     defimpl Inspect do
       import Inspect.Algebra
@@ -66,10 +71,16 @@ defmodule Seekrit.Crypto do
   """
   @spec parse_token_key(String.t()) :: {:ok, TokenKey.t()} | {:error, CryptoError.t()}
   def parse_token_key(token) when is_binary(token) do
-    with [_, token_id, key_b64] <- Regex.run(@token_re, token),
+    {legacy, seed} =
+      case Regex.run(@upgraded_re, token) do
+        [_, id, auth, pk, seed] -> {id <> "_v2." <> auth <> "." <> pk, seed}
+        _ -> {token, nil}
+      end
+
+    with [_, token_id, key_b64] <- Regex.run(@token_re, legacy),
          {:ok, der} <- b64url_decode(key_b64, "service token private key is corrupted"),
          {:ok, scalar} <- ec_private_scalar(der) do
-      {:ok, %TokenKey{token_id: token_id, private_key: scalar}}
+      {:ok, %TokenKey{token_id: token_id, private_key: scalar, seed: seed}}
     else
       nil -> crypto_error("not a valid seekrit service token")
       {:error, _} = error -> error
@@ -176,7 +187,11 @@ defmodule Seekrit.Crypto do
   def materialize(resolve_response, %TokenKey{} = key, opts \\ []) do
     layers = Map.get(resolve_response, "layers") || []
 
-    with {:ok, merged} <- reduce_layers(layers, key) do
+    upgraded = Enum.reject(layers, &(Map.get(&1, "keyGeneration", "legacy") == "legacy"))
+    org_id = get_in(resolve_response, ["scope", "orgId"])
+
+    with {:ok, deks} <- Seekrit.PostQuantum.unwrap_grants(key, org_id, upgraded),
+         {:ok, merged} <- decrypt_layers(layers, key, deks, %{}) do
       if Keyword.get(opts, :interpolate, true) do
         with {:ok, result} <- Interpolate.interpolate_secrets(merged), do: {:ok, result.values}
       else
@@ -185,32 +200,38 @@ defmodule Seekrit.Crypto do
     end
   end
 
-  defp reduce_layers(layers, key) do
-    Enum.reduce_while(layers, {:ok, %{}}, fn layer, {:ok, merged} ->
-      case decrypt_layer(layer, key, merged) do
-        {:ok, merged} -> {:cont, {:ok, merged}}
+  defp decrypt_layers([], _key, [], merged), do: {:ok, merged}
+
+  defp decrypt_layers([layer | layers], key, deks, merged) do
+    with {:ok, dek, remaining} <- layer_key(layer, key, deks),
+         {:ok, values} <- decrypt_layer(layer, dek, merged) do
+      decrypt_layers(layers, key, remaining, values)
+    end
+  end
+
+  defp layer_key(%{"keyGeneration" => gen}, _key, [dek | rest]) when gen != "legacy",
+    do: {:ok, dek, rest}
+
+  defp layer_key(%{"recipient" => recipient}, _key, _deks) when not is_nil(recipient),
+    do: crypto_error("invalid legacy grant recipient")
+
+  defp layer_key(layer, key, deks) do
+    with {:ok, dek} <- unwrap_dek(key, Map.fetch!(layer, "wrappedDek")) do
+      {:ok, dek, deks}
+    end
+  end
+
+  defp decrypt_layer(layer, dek, merged) do
+    environment_id = Map.fetch!(layer, "environmentId")
+
+    Enum.reduce_while(Map.get(layer, "secrets") || [], {:ok, merged}, fn secret, {:ok, acc} ->
+      name = Map.fetch!(secret, "name")
+
+      case decrypt_secret(dek, Map.fetch!(secret, "ciphertext"), secret_aad(environment_id, name)) do
+        {:ok, value} -> {:cont, {:ok, Map.put(acc, name, value)}}
         {:error, _} = error -> {:halt, error}
       end
     end)
-  end
-
-  defp decrypt_layer(layer, key, merged) do
-    with {:ok, dek} <- unwrap_dek(key, Map.fetch!(layer, "wrappedDek")) do
-      environment_id = Map.fetch!(layer, "environmentId")
-
-      Enum.reduce_while(Map.get(layer, "secrets") || [], {:ok, merged}, fn secret, {:ok, acc} ->
-        name = Map.fetch!(secret, "name")
-
-        case decrypt_secret(
-               dek,
-               Map.fetch!(secret, "ciphertext"),
-               secret_aad(environment_id, name)
-             ) do
-          {:ok, value} -> {:cont, {:ok, Map.put(acc, name, value)}}
-          {:error, _} = error -> {:halt, error}
-        end
-      end)
-    end
   end
 
   @doc """

@@ -15,6 +15,17 @@ defmodule Seekrit.VectorsTest do
   @external_resource @fixture
   @vectors @fixture |> File.read!() |> JSON.decode!()
 
+  test "an upgraded token opens mixed layers and rejects a changed organization" do
+    mixed = Path.expand("../testdata/ml-kem-1024.json", __DIR__) |> File.read!() |> JSON.decode!()
+    assert {:ok, key} = Crypto.parse_token_key(mixed["token"])
+
+    assert {:ok, %{"RESULT" => "postgres://group/db|from-mlkem-branch"}} =
+             Crypto.materialize(mixed["resolve"], key)
+
+    tampered = put_in(mixed, ["resolve", "scope", "orgId"], "another-org")
+    assert {:error, %Seekrit.CryptoError{}} = Crypto.materialize(tampered["resolve"], key)
+  end
+
   setup_all do
     {:ok, key} = Crypto.parse_token_key(@vectors["token"])
     {:ok, key: key, resolve: @vectors["resolve"]}

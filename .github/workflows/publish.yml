@@ -26,7 +26,9 @@ jobs:
           elixir-version: "1.18"
           otp-version: "27"
       - name: Verify before publishing
-        run: mix test
+        run: |
+          MIX_ENV=test mix deps.get
+          mix test
       # ex_doc is a dev-only dependency; `mix hex.publish` needs it to build the
       # docs it uploads alongside the package.
       - name: Fetch doc tooling

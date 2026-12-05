@@ -29,7 +29,7 @@ defmodule Seekrit.MixProject do
   end
 
   defp deps do
-    [{:ex_doc, "~> 0.34", only: :dev, runtime: false}]
+    [{:wasmex, "~> 0.18.1"}, {:ex_doc, "~> 0.34", only: :dev, runtime: false}]
   end
 
   defp description do
@@ -37,14 +37,14 @@ defmodule Seekrit.MixProject do
     Read-path SDK for seekrit, the zero-knowledge secrets manager. Authenticate
     with a service token, resolve your environment, and get decrypted secrets —
     the API only ever returns ciphertext; decryption happens in your process.
-    No runtime dependencies.
+    ML-KEM-1024 resolves use the bundled WebAssembly reader in-process.
     """
   end
 
   defp package do
     [
       licenses: ["MIT"],
-      files: ~w(lib mix.exs README.md CHANGELOG.md LICENSE .formatter.exs),
+      files: ~w(lib priv mix.exs README.md CHANGELOG.md LICENSE .formatter.exs),
       links: %{
         "Website" => "https://seekrit.dev",
         "Documentation" => "https://seekrit.dev/docs/guides/sdks",
