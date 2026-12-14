@@ -18,7 +18,7 @@ def deps do
 end
 ```
 
-Requires Elixir 1.18+ / OTP 25+. Wasmex unwraps upgraded environment keys in process. OTP's `:crypto` decrypts the secret values in every environment, and `:httpc` handles requests.
+Requires Elixir 1.18+ / OTP 27+. Wasmex unwraps upgraded environment keys in process. OTP's `:crypto` decrypts the secret values in every environment, and `:httpc` handles requests.
 
 ## Usage
 

@@ -15,10 +15,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The floor: OTP 25 is where `:public_key.cacerts_get/0` (TLS peer
-          # verification) arrives, and Elixir 1.18 is where the `JSON` module does.
+          # The floor: Elixir 1.18 is where the `JSON` module arrives, and OTP 27
+          # is the oldest release still supported (25 brought
+          # `:public_key.cacerts_get/0`, which TLS peer verification needs).
           - elixir: "1.18"
-            otp: "25"
+            otp: "27"
           - elixir: "1.19"
             otp: "28"
           - elixir: "1.20"
