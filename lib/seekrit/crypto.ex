@@ -237,8 +237,8 @@ defmodule Seekrit.Crypto do
   @doc """
   HKDF-SHA256 (RFC 5869), built from `:crypto.mac/4`.
 
-  OTP does expose `:crypto.hkdf/4` on recent releases, but only when the linked
-  OpenSSL provides it — this is two lines of HMAC and always there.
+  OTP's `:crypto` has no HKDF function (through OTP 29), so this is RFC 5869's
+  extract-and-expand written out over HMAC.
   """
   @spec hkdf_sha256(binary(), binary(), binary(), pos_integer()) :: binary()
   def hkdf_sha256(ikm, salt, info, length) do
